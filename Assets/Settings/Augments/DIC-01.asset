@@ -1,0 +1,31 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 703bb488daec9564190d63f051b35d57, type: 3}
+  m_Name: DIC-01
+  m_EditorClassIdentifier: 
+  id: DIC-01
+  displayName: "\uD589\uC6B4 \uBCF4\uC815"
+  description: "\uC120\uD0DD\uD55C \uC8FC\uC0AC\uC704 \uB208\uC774 {min}~{max}\uC774\uBA74
+    \uB208 +{bonus}. \uCD5C\uB300 6."
+  family: 3
+  effect: 15
+  icon: {fileID: 21300000, guid: bb334156889921d4ca31a2c87e1f2ad2, type: 3}
+  appearsInDraft: 1
+  uses: 2
+  minimumDie: 1
+  maximumDie: 2
+  bonus: 2
+  attack: 1
+  protect: 1
+  duration: 0
+  points: 1
+  cap: 3

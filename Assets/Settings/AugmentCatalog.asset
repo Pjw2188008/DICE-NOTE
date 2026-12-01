@@ -1,0 +1,40 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 0ee1308d594ee824fb4127f16442498d, type: 3}
+  m_Name: AugmentCatalog
+  m_EditorClassIdentifier: 
+  definitions:
+  - {fileID: 11400000, guid: 70c9e28fc6d03a94aa7b5d50dab416ad, type: 2}
+  - {fileID: 11400000, guid: 9afc82613a3d5924280104da850066cd, type: 2}
+  - {fileID: 11400000, guid: 5efa9b9cb500b65448ff1547c610aa66, type: 2}
+  - {fileID: 11400000, guid: e9d3f806780b65042b50f79e05811a3e, type: 2}
+  - {fileID: 11400000, guid: 8fc6ab8294d832740a52907940cd0ef4, type: 2}
+  - {fileID: 11400000, guid: b2bb428a285cf9f46b57c6f69fe9c7a3, type: 2}
+  - {fileID: 11400000, guid: e959ccedab2a99f4ea114e5438f74576, type: 2}
+  - {fileID: 11400000, guid: 6fa29c12dab95bc499310f5fd3bd43c7, type: 2}
+  - {fileID: 11400000, guid: 64f518edfa635074590c5629afd5be35, type: 2}
+  - {fileID: 11400000, guid: 975648b25f3526f44a3d7600ff621e92, type: 2}
+  - {fileID: 11400000, guid: 91629f0d4c915a24db26165c63277a5e, type: 2}
+  - {fileID: 11400000, guid: 6afd1049546f2964391d8462c727535e, type: 2}
+  - {fileID: 11400000, guid: ecfabf438cb89fe4d87b054bd5709085, type: 2}
+  - {fileID: 11400000, guid: a25aeafc54295704aba66a282adf2560, type: 2}
+  - {fileID: 11400000, guid: 3cd98d43d7c6d7440b9ef31b7e1fde91, type: 2}
+  - {fileID: 11400000, guid: 0659a48f1737c7145bd14d7e02f00aef, type: 2}
+  - {fileID: 11400000, guid: 8420474a5c082944c9fd989079805f73, type: 2}
+  - {fileID: 11400000, guid: c57054b8767983646be55460e6fb7c03, type: 2}
+  - {fileID: 11400000, guid: c3d8cbc6057a09c4489c23ade46fc9a7, type: 2}
+  - {fileID: 11400000, guid: ccc55a766cc52ec4b9ec5f7b429f952a, type: 2}
+  - {fileID: 11400000, guid: 65fe95ff2c8190543b519d450f6ab3d3, type: 2}
+  - {fileID: 11400000, guid: 8cf6f2c1251343a44a8adf89a480f3ea, type: 2}
+  - {fileID: 11400000, guid: 1498be51088a725478ffa54b1a23feb5, type: 2}
+  - {fileID: 11400000, guid: a25610d256497e445882b2dafc8d3ad1, type: 2}
+  - {fileID: 11400000, guid: 46d825f9295c71943a7dc62a8bd1e355, type: 2}

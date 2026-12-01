@@ -29,6 +29,7 @@ namespace DiceNote
         [SerializeField] private Button passButton;
         [SerializeField] private Button reclaimButton;
         [SerializeField] private Button surrenderButton;
+        [SerializeField] private AugmentUI augmentUI;
 
         [Header("결과와 확인 창")]
         [SerializeField] private GameObject resultPanel;
@@ -38,10 +39,12 @@ namespace DiceNote
         [SerializeField] private GameObject surrenderPopup;
 
         private readonly List<int> selected = new List<int>();
+        private readonly List<int> extra = new List<int>();
         private readonly List<BoardCellView> cells = new List<BoardCellView>();
         private int localSlot = -1;
         private int shownTurn = -1;
         private int shownRevision = -1;
+        private int shownAction = -1, shownModifier = -1;
         private bool submitting;
         private bool reclaim;
         private bool dragging;
@@ -59,7 +62,7 @@ namespace DiceNote
         }
         private int Player => Session.Player;
         private bool CurrentTurn => State != null && shownTurn == State.TurnId;
-        private bool CanAct => CurrentTurn && !State.Rolling && State.End == MatchEnd.None && State.Actor == Player &&
+        private bool CanAct => CurrentTurn && !State.Rolling && !State.Drafting && State.End == MatchEnd.None && State.Actor == Player &&
             Session.Now < State.Deadline && !submitting && !Session.Busy && !surrenderPopup.activeSelf;
 
         private void Awake()
@@ -83,16 +86,27 @@ namespace DiceNote
                 if (Session.IsLocal && surrenderPopup.activeSelf)
                     CancelSurrender();
                 shownTurn = state.TurnId;
-                localSlot = state.SelectedDie;
                 ClearPreview();
                 submitting = false;
+            }
+            if (shownRevision != Session.Revision)
+            {
+                submitting = false;
+                if (localSlot != state.SelectedDie || shownAction != state.ActionAugment || shownModifier != state.DiceAugment)
+                {
+                    localSlot = state.SelectedDie;
+                    shownAction = state.ActionAugment;
+                    shownModifier = state.DiceAugment;
+                    ClearPreview();
+                }
             }
             if (!Input.GetMouseButton(0))
                 dragging = false;
             int seconds = Mathf.Max(0, Mathf.CeilToInt((float)(state.Deadline - Session.Now)));
-            bool runTimer = state.End == MatchEnd.None && !state.Rolling;
+            bool runTimer = state.End == MatchEnd.None && !state.Rolling && !state.Drafting;
             timer.text = runTimer ? seconds + "초" : "–";
             timer.color = runTimer && seconds <= 5 ? timerWarning : timerColor;
+            augmentUI?.Display(state, Session, seconds, CanAct);
             if (dirty || shownRevision != Session.Revision || (runTimer && seconds == 0))
             {
                 shownRevision = Session.Revision;
@@ -129,84 +143,103 @@ namespace DiceNote
             bool local = Session.IsLocal;
             bool acting = CanAct;
             bool hasDie = acting && state.HasDie(player, localSlot);
-            bool reclaimAvailable = TerritoryRules.CanReclaim(state, player);
-            int limit = hasDie ? (reclaim ? TerritoryRules.ReclaimCount(state) : state.Dice[localSlot]) : 0;
-            bool connected = selected.Count > 0 && (reclaim
-                ? TerritoryRules.IsReclaimSelection(state, selected)
-                : TerritoryRules.IsConnected(state, player, selected));
+            bool reclaimAvailable = AugmentRules.CanReclaim(state, player, null);
+            AugmentData action = state.ActiveAction;
+            int face = hasDie ? AugmentRules.EffectiveFace(state, player, localSlot, state.ActiveDice) : 0;
+            int limit = hasDie ? AugmentRules.Limit(state, player, face, action, reclaim) : 0;
+            TargetMode mode = AugmentRules.Mode(action, reclaim);
+            bool connected = hasDie && CanConfirm(state, player, face, action);
 
             myScore.text = local ? $"플레이어 A\n{state.Scores[0]}점" : $"{PlayerName(player)}  (나)\n{state.Scores[player]}점";
             opponentScore.text = local ? $"플레이어 B\n{state.Scores[1]}점" : $"{PlayerName(rival)}  (상대)\n{state.Scores[rival]}점";
             roundLabel.text = $"라운드 {state.Round} / {state.Config.MaxRounds}";
             string turn = local ? PlayerName(state.Actor) + " 차례" : state.Actor == player ? "내 차례" : "상대 차례";
-            turnLabel.text = state.End != MatchEnd.None ? "경기 종료" : state.Rolling ? "주사위를 굴리는 중"
+            turnLabel.text = state.End != MatchEnd.None ? "경기 종료" : state.Drafting ? "증강 선택"
+                : state.Rolling ? (state.RerollSlot >= 0 ? "주사위를 다시 굴리는 중" : "개별 주사위를 굴리는 중")
                 : $"{turn}   /   {state.Turn + 1}번째 턴";
             string rivalLabel = local ? PlayerName(rival) : "상대";
             opponentDice.text = $"{rivalLabel} 주사위   {OpposingDice(state, rival)}";
-            rollCaption.text = state.Rolling ? "공용 주사위 굴리는 중…" : state.Dice[0] == 0
-                ? "공용 주사위" : "공용 주사위   " + string.Join("  ·  ", state.Dice);
+            rollCaption.text = state.Rolling ? "개별 주사위 굴리는 중…" :
+                $"{PlayerName(player)} 주사위   {OpposingDice(state, player)}";
             reclaimLabel.text = $"재개척 남은 횟수   {state.Reclaims[player]}" +
                 (reclaimAvailable && state.End == MatchEnd.None ? "  /  사용 가능" : "");
             selectionLabel.text = hasDie
-                ? $"{(reclaim ? "재개척" : "선택한 칸")}   {selected.Count} / {limit}"
+                ? $"{ModeName(mode)}   {selected.Count} / {limit}" + (extra.Count > 0 ? $"   + {extra.Count}" : "")
                 : acting ? "사용할 주사위를 선택하세요." : "";
             feedbackLabel.text = selected.Count > 0 && !connected && !reclaim
-                ? "선택한 칸을 모두 내 영역에 연결하세요." : feedback;
+                ? (action == null ? "선택한 칸을 모두 내 영역에 연결하세요." : "증강 조건과 선택한 대상을 확인하세요.") : feedback;
 
             for (int i = 0; i < dice.Length; i++)
             {
-                bool visible = i < state.Dice.Length;
+                bool visible = i < state.Config.DicePerRound;
                 dice[i].gameObject.SetActive(visible);
                 if (visible)
-                    dice[i].Show(state.Dice[i], !state.Rolling && !state.HasDie(player, i), hasDie && localSlot == i, acting);
+                    dice[i].Show(i == localSlot && hasDie ? face : state.Die(player, i),
+                        (state.Used[player] & (1 << i)) != 0, hasDie && localSlot == i,
+                        acting && (!state.DiceLocked || i == localSlot));
             }
 
             for (int i = 0; i < cells.Count; i++)
             {
-                bool preview = state.End == MatchEnd.None && selected.Contains(i);
-                bool available = hasDie && selected.Count < limit && CanAdd(state, i);
-                cells[i].Show(state.Board[i], local ? 0 : player, available, preview, player);
+                bool primary = state.End == MatchEnd.None && selected.Contains(i);
+                bool secondary = state.End == MatchEnd.None && extra.Contains(i);
+                bool available = hasDie && AugmentRules.AddTarget(state, player, face, action, reclaim, selected, i);
+                bool extraAvailable = hasDie && AugmentRules.AddExtra(state, player, face, action, selected, extra, i);
+                bool hostile = mode == TargetMode.Attack && state.Board[i] == 2 - player;
+                bool special = secondary || extraAvailable || (action != null && !hostile && (primary || available));
+                cells[i].Show(state.Board[i], local ? 0 : player, available || extraAvailable,
+                    primary || secondary, player, state.IsProtected(i), hostile, special);
             }
 
-            confirmButton.interactable = acting && hasDie && connected && selected.Count <= limit;
-            cancelButton.interactable = acting && (selected.Count > 0 || reclaim);
+            confirmButton.interactable = acting && connected;
+            cancelButton.interactable = acting && (selected.Count > 0 || extra.Count > 0 || reclaim);
             passButton.interactable = acting;
-            reclaimButton.interactable = acting && reclaimAvailable;
+            reclaimButton.interactable = acting && reclaimAvailable && action == null;
             surrenderButton.interactable = state.End == MatchEnd.None && !submitting && !surrenderPopup.activeSelf;
 
             if (state.End != MatchEnd.None && !resultPanel.activeSelf)
                 ShowResult(state);
         }
 
-        private static string PlayerName(int player) => player == 0 ? "플레이어 A" : "플레이어 B";
+        internal static string PlayerName(int player) => player == 0 ? "플레이어 A" : "플레이어 B";
+
+        private static string ModeName(TargetMode mode) => mode switch
+        {
+            TargetMode.Attack => "공격 및 확장",
+            TargetMode.Defend => "보호",
+            TargetMode.Outpost => "전초기지",
+            TargetMode.Reclaim => "재개척",
+            _ => "선택한 칸"
+        };
 
         private static string OpposingDice(MatchState state, int rival)
         {
             var labels = new List<string>();
-            for (int i = 0; i < state.Dice.Length; i++)
-                labels.Add(state.HasDie(rival, i) ? state.Dice[i].ToString() : "–");
+            for (int i = 0; i < state.Config.DicePerRound; i++)
+            {
+                int value = state.Die(rival, i);
+                labels.Add(value == 0 ? "–" : (state.Used[rival] & (1 << i)) != 0 ? $"{value}(사용)" : value.ToString());
+            }
             return string.Join("    ", labels);
         }
 
-        private bool CanAdd(MatchState state, int index)
+        private bool CanConfirm(MatchState state, int player, int face, AugmentData action)
         {
-            if (!TerritoryRules.IsEmpty(state, index) || selected.Contains(index))
+            if (!AugmentRules.Legal(state, player, face, action, reclaim, selected, extra))
                 return false;
-            if (reclaim || TerritoryRules.BordersOwner(state, Player, index))
-                return true;
-            foreach (int cell in selected)
-                if (TerritoryRules.IsAdjacent(state.Config.Side, cell, index))
-                    return true;
-            return false;
+            return state.ActiveDice?.Effect != AugmentEffect.Carry ||
+                (AugmentRules.Mode(action, reclaim) == TargetMode.Expand &&
+                 selected.Count < AugmentRules.Limit(state, player, face, action, reclaim));
         }
 
         public void ChooseDie(int slot)
         {
             if (!CanAct || !State.HasDie(Player, slot))
                 return;
-            localSlot = slot == localSlot ? -1 : slot;
+            if (State.DiceLocked)
+                return;
             ClearPreview();
-            Session.Send(Command.SelectDie, localSlot);
+            Session.Send(Command.SelectDie, slot == localSlot ? -1 : slot);
         }
 
         internal void BeginCell(int index)
@@ -214,8 +247,13 @@ namespace DiceNote
             if (!CanAct)
                 return;
             dragging = true;
-            if (selected.Remove(index))
+            if (extra.Remove(index))
                 dirty = true;
+            else if (selected.Remove(index))
+            {
+                extra.Clear();
+                dirty = true;
+            }
             else
                 AddCell(index);
         }
@@ -230,10 +268,15 @@ namespace DiceNote
         {
             if (!State.HasDie(Player, localSlot))
                 feedback = "먼저 주사위를 선택하세요.";
-            else if (selected.Count < (reclaim ? TerritoryRules.ReclaimCount(State) : State.Dice[localSlot]) &&
-                     CanAdd(State, index))
+            else
             {
-                selected.Add(index);
+                MatchState state = State;
+                AugmentData action = state.ActiveAction;
+                int face = AugmentRules.EffectiveFace(state, Player, localSlot, state.ActiveDice);
+                if (AugmentRules.AddExtra(state, Player, face, action, selected, extra, index))
+                    extra.Add(index);
+                else if (!extra.Contains(index) && AugmentRules.AddTarget(state, Player, face, action, reclaim, selected, index))
+                    selected.Add(index);
                 feedback = "";
             }
             dirty = true;
@@ -241,7 +284,7 @@ namespace DiceNote
 
         public void ToggleReclaim()
         {
-            if (!CanAct || !TerritoryRules.CanReclaim(State, Player))
+            if (!CanAct || State.ActiveAction != null || !AugmentRules.CanReclaim(State, Player, null))
                 return;
             bool enable = !reclaim;
             ClearPreview();
@@ -253,6 +296,7 @@ namespace DiceNote
         private void ClearPreview()
         {
             selected.Clear();
+            extra.Clear();
             reclaim = false;
             dragging = false;
             feedback = "";
@@ -265,7 +309,7 @@ namespace DiceNote
                 return;
             submitting = true;
             dirty = true;
-            Session.Send(reclaim ? Command.Reclaim : Command.Claim, localSlot, selected.ToArray());
+            Session.Send(reclaim ? Command.Reclaim : Command.Claim, localSlot, selected.ToArray(), extra.ToArray());
         }
 
         public void Pass()
@@ -313,8 +357,11 @@ namespace DiceNote
                 MatchEnd.NoMoves => "더 점령할 수 있는 영역이 없습니다.",
                 _ => "마지막 라운드가 끝났습니다."
             };
-            resultDetail.text = $"플레이어 A  {state.Scores[0]}점   /   플레이어 B  {state.Scores[1]}점\n{state.Round}라운드  /  {reason}";
+            resultDetail.text = $"{ResultLine(state, 0)}\n{ResultLine(state, 1)}\n{state.Round}라운드  /  {reason}";
         }
+
+        private static string ResultLine(MatchState state, int player) =>
+            $"{PlayerName(player)}  {state.Territory[player]}칸  ·  기본 {state.BasicScores[player]}점  +  증강 {state.BonusScores[player]}점  =  {state.Scores[player]}점";
 
         public void ReturnToLobby() => Session?.Send(Command.Return);
     }

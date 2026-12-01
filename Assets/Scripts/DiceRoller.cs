@@ -47,8 +47,14 @@ namespace DiceNote
                 return false;
             if (!scene.IsValid())
                 CreateTray();
-            if (bodies == null)
+            if (bodies == null || bodies.Length != count)
             {
+                if (bodies != null)
+                    foreach (Rigidbody die in bodies)
+                    {
+                        die.gameObject.SetActive(false);
+                        Destroy(die.gameObject);
+                    }
                 bodies = new Rigidbody[count];
                 for (int i = 0; i < count; i++)
                 {
@@ -59,16 +65,18 @@ namespace DiceNote
             }
 
             elapsed = accumulator = 0;
-            float separation = Mathf.Min(2f, (TrayWidth - 1.6f) / count);
+            int perPlayer = count == 1 ? 1 : count / 2;
+            float separation = Mathf.Min(2f, (TrayWidth - 1.6f) / perPlayer);
             for (int i = 0; i < bodies.Length; i++)
             {
                 Rigidbody die = bodies[i];
                 die.isKinematic = false;
-                float x = (i - (count - 1) * 0.5f) * separation;
-                die.position = new Vector3(x, throwHeight + (i % 2) * 0.16f, -0.80f);
+                float x = (i % perPlayer - (perPlayer - 1) * 0.5f) * separation;
+                int direction = i < perPlayer ? 1 : -1;
+                die.position = new Vector3(x, throwHeight + (i % 2) * 0.16f, -0.80f * direction);
                 die.rotation = UnityEngine.Random.rotationUniform;
                 die.linearVelocity = new Vector3(UnityEngine.Random.Range(-0.85f, 0.85f), 0.45f,
-                    UnityEngine.Random.Range(1.55f, 2.8f));
+                    UnityEngine.Random.Range(1.55f, 2.8f) * direction);
                 die.angularVelocity = UnityEngine.Random.onUnitSphere * UnityEngine.Random.Range(12f, 21f);
                 die.WakeUp();
             }

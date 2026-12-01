@@ -1,0 +1,31 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 703bb488daec9564190d63f051b35d57, type: 3}
+  m_Name: EXP-02
+  m_EditorClassIdentifier: 
+  id: EXP-02
+  displayName: "\uC0AC\uAC01 \uAC1C\uCC99"
+  description: "\uC2E0\uADDC \uC810\uB839\uC5D0 \uC644\uC131\uB41C 2\xD72 \uC0AC\uAC01\uD615\uC774
+    \uD3EC\uD568\uB418\uBA74 \uCD5C\uB300 \uC810\uB839\uB7C9 +{bonus}."
+  family: 0
+  effect: 1
+  icon: {fileID: 21300000, guid: bc071d197930f9b48aa3034d855327e7, type: 3}
+  appearsInDraft: 1
+  uses: 2
+  minimumDie: 1
+  maximumDie: 6
+  bonus: 2
+  attack: 1
+  protect: 1
+  duration: 0
+  points: 1
+  cap: 3

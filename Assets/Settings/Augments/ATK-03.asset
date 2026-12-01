@@ -1,0 +1,33 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 703bb488daec9564190d63f051b35d57, type: 3}
+  m_Name: ATK-03
+  m_EditorClassIdentifier: 
+  id: ATK-03
+  displayName: "\uB3CC\uD30C"
+  description: "\uB208 {min} \uC774\uC0C1\uC5D0\uC11C \uC810\uB839\uB7C9 {bonus}\uB97C
+    \uC18C\uBE44\uD574 \uC778\uC811\uD55C \uC0C1\uB300 \uC601\uC5ED 1\uCE78\uC744
+    \uAC15\uD0C8\uD569\uB2C8\uB2E4. \uB0A8\uC740 \uC591\uC73C\uB85C \uC77C\uBC18
+    \uD655\uC7A5\uD560 \uC218 \uC788\uC2B5\uB2C8\uB2E4."
+  family: 1
+  effect: 7
+  icon: {fileID: 21300000, guid: fd52ee70383074b4394144a990d70b27, type: 3}
+  appearsInDraft: 1
+  uses: 1
+  minimumDie: 4
+  maximumDie: 6
+  bonus: 3
+  attack: 1
+  protect: 1
+  duration: 0
+  points: 1
+  cap: 3

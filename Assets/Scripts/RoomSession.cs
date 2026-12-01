@@ -1,5 +1,8 @@
 using System;
+using System.IO;
+using System.IO.Compression;
 using System.Linq;
+using System.Text;
 using System.Threading.Tasks;
 using Unity.Collections;
 using Unity.Netcode;
@@ -14,7 +17,8 @@ using UnityEngine.SceneManagement;
 namespace DiceNote
 {
     internal enum RoomStage { Lobby, LoadingMatch, Match }
-    internal enum Command { Ready, Loaded, Return, SelectDie, Claim, Reclaim, Pass, Surrender, Sync }
+    internal enum Command { Ready, Loaded, Return, SelectDie, Claim, Reclaim, Pass, Surrender, Sync,
+        DraftPick, Activate, CancelDice, CancelAction }
 
     [Serializable]
     internal sealed class RoomState
@@ -34,15 +38,17 @@ namespace DiceNote
         internal const string MainMenu = "MainMenu";
         internal const string RoomLobby = "RoomLobby";
         internal const string GameScene = "GameScene";
-        private const string SnapshotMessage = "DiceNote.State.v2";
-        private const string CommandMessage = "DiceNote.Command.v2";
-        private const string RollMessage = "DiceNote.Roll.v2";
+        private const string SnapshotMessage = "DiceNote.State.v3";
+        private const string CommandMessage = "DiceNote.Command.v3";
+        private const string RollMessage = "DiceNote.Roll.v3";
         private const string FullReason = "ROOM_FULL";
         private const string PlayingReason = "ROOM_PLAYING";
         private const double ConnectionSeconds = 20;
-        private const int CommandHeaderSize = sizeof(int) * 5;
+        private const int CommandHeaderSize = sizeof(int) * 6;
+        private const int MaxSnapshotBytes = 32 * 1024;
 
         [SerializeField] private GameRulesAsset gameRules;
+        [SerializeField] private AugmentCatalog augmentCatalog;
         private NetworkManager network;
         private UnityTransport transport;
         private MatchRules rules;
@@ -58,6 +64,7 @@ namespace DiceNote
         private double sceneDeadline;
         private double nextRollFrame;
         private int rollingRound;
+        private int rollingSlot = -2;
         private int loadedGeneration = -1;
 
         internal static RoomSession Instance { get; private set; }
@@ -68,8 +75,10 @@ namespace DiceNote
         internal bool Busy { get; private set; }
         internal bool IsLocal { get; private set; }
         private bool IsAuthority => IsLocal || network.IsHost;
-        internal int Player => IsLocal ? (Room?.Match?.Actor ?? 0) : network.IsHost ? 0 : 1;
+        internal int Player => IsLocal ? LocalPlayer : network.IsHost ? 0 : 1;
+        private int LocalPlayer => Room?.Match?.Drafting == true ? (Room.Match.Ready(0) ? 1 : 0) : Room?.Match?.Actor ?? 0;
         internal double Now => IsLocal ? Time.unscaledTimeAsDouble : network.ServerTime.Time;
+        internal Sprite AugmentIcon(string id) => augmentCatalog == null ? null : augmentCatalog.GetIcon(id);
 
         private void Awake()
         {
@@ -83,6 +92,7 @@ namespace DiceNote
             Application.runInBackground = true;
             transport = GetComponent<UnityTransport>();
             network = GetComponent<NetworkManager>();
+            transport.MaxPayloadSize = Math.Max(transport.MaxPayloadSize, MaxSnapshotBytes);
             network.ConnectionApprovalCallback = Approve;
             network.OnClientConnectedCallback += Connected;
             network.OnClientDisconnectCallback += Disconnected;
@@ -231,10 +241,11 @@ namespace DiceNote
                 Status = "플레이어 B의 연결이 끊겼습니다.";
                 if (Room.Stage != RoomStage.Lobby)
                 {
-                    rules ??= new MatchRules(gameRules.GetValues(), random);
+                    rules ??= CreateRules();
                     rules.Disconnect();
                     Room.Match = rules.State;
                     Room.Stage = RoomStage.Match;
+                    SendSnapshot();
                 }
                 return;
             }
@@ -296,7 +307,7 @@ namespace DiceNote
             if (Busy && Room == null && network.IsConnectedClient && realtime >= nextSnapshotRequest)
             {
                 nextSnapshotRequest = realtime + 1;
-                SendToHost(Command.Sync, 0, -1, 0, Array.Empty<int>());
+                SendToHost(Command.Sync, 0, -1, 0, Array.Empty<int>(), Array.Empty<int>());
             }
 
             UpdateScene();
@@ -306,7 +317,16 @@ namespace DiceNote
             {
                 if ((IsLocal || guestLoaded) && loadedGeneration == Room.Generation)
                 {
-                    rules = new MatchRules(gameRules.GetValues(), random);
+                    try
+                    {
+                        rules = CreateRules();
+                    }
+                    catch (InvalidOperationException exception)
+                    {
+                        Debug.LogWarning(exception.Message);
+                        Leave(exception.Message);
+                        return;
+                    }
                     Room.Match = rules.State;
                     Room.Stage = RoomStage.Match;
                     SendSnapshot();
@@ -321,8 +341,19 @@ namespace DiceNote
             }
             else if (rules?.State.Rolling == true)
                 UpdateRoll(realtime);
-            else if (rules != null && rules.Tick(Now))
-                SendSnapshot();
+            else
+            {
+                rollingSlot = -2;
+                if (rules != null && rules.Tick(Now))
+                    SendSnapshot();
+            }
+        }
+
+        private MatchRules CreateRules()
+        {
+            if (augmentCatalog == null)
+                throw new InvalidOperationException("증강 목록을 불러올 수 없습니다.");
+            return new MatchRules(gameRules.GetValues(), random, augmentCatalog.GetData());
         }
 
         private void FindDiceRoller()
@@ -333,15 +364,17 @@ namespace DiceNote
 
         private void UpdateRoll(double realtime)
         {
-            if (rollingRound != rules.State.Round)
+            if (rollingRound != rules.State.Round || rollingSlot != rules.State.RerollSlot)
             {
                 FindDiceRoller();
-                if (diceRoller == null || !diceRoller.Begin(rules.State.Dice.Length))
+                int count = rules.State.RerollSlot >= 0 ? 1 : rules.State.Dice.Length;
+                if (diceRoller == null || !diceRoller.Begin(count))
                 {
                     Leave("주사위 설정을 불러올 수 없어 메인 메뉴로 돌아갑니다.");
                     return;
                 }
                 rollingRound = rules.State.Round;
+                rollingSlot = rules.State.RerollSlot;
                 nextRollFrame = 0;
             }
 
@@ -355,9 +388,10 @@ namespace DiceNote
             else if (realtime >= nextRollFrame && guestId.HasValue && Room.GuestPresent)
             {
                 nextRollFrame = realtime + 0.075;
-                using var writer = new FastBufferWriter(192, Allocator.Temp);
+                using var writer = new FastBufferWriter(384, Allocator.Temp);
                 writer.WriteValueSafe(Room.Generation);
                 writer.WriteValueSafe(rollingRound);
+                writer.WriteValueSafe(rollingSlot);
                 foreach (DicePose pose in diceRoller.Poses)
                 {
                     writer.WriteValueSafe(pose.Position);
@@ -370,14 +404,17 @@ namespace DiceNote
 
         private void ReadRollFrame(ulong sender, FastBufferReader reader)
         {
-            if (IsAuthority || leaving || sender != NetworkManager.ServerClientId || Room?.Match?.Rolling != true ||
-                reader.Length != sizeof(int) * 2 + sizeof(float) * 7 * Room.Match.Dice.Length)
+            if (IsAuthority || leaving || sender != NetworkManager.ServerClientId || Room?.Match?.Rolling != true)
+                return;
+            int count = Room.Match.RerollSlot >= 0 ? 1 : Room.Match.Dice.Length;
+            if (reader.Length != sizeof(int) * 3 + sizeof(float) * 7 * count)
                 return;
             reader.ReadValueSafe(out int generation);
             reader.ReadValueSafe(out int round);
-            if (generation != Room.Generation || round != Room.Match.Round)
+            reader.ReadValueSafe(out int slot);
+            if (generation != Room.Generation || round != Room.Match.Round || slot != Room.Match.RerollSlot)
                 return;
-            var poses = new DicePose[Room.Match.Dice.Length];
+            var poses = new DicePose[count];
             for (int i = 0; i < poses.Length; i++)
             {
                 reader.ReadValueSafe(out Vector3 position);
@@ -419,37 +456,41 @@ namespace DiceNote
             SendSnapshot();
         }
 
-        internal void Send(Command command, int value = 0, int[] cells = null)
+        internal void Send(Command command, int value = 0, int[] cells = null, int[] extra = null)
         {
             if (Room == null || leaving)
                 return;
             cells ??= Array.Empty<int>();
+            extra ??= Array.Empty<int>();
             int turn = Room.Match?.TurnId ?? -1;
             if (IsAuthority)
             {
-                HandleCommand(Player, Room.Generation, turn, command, value, cells);
+                HandleCommand(Player, Room.Generation, turn, command, value, cells, extra);
                 return;
             }
             if (network.IsConnectedClient)
-                SendToHost(command, Room.Generation, turn, value, cells);
+                SendToHost(command, Room.Generation, turn, value, cells, extra);
         }
 
-        private void SendToHost(Command command, int generation, int turn, int value, int[] cells)
+        private void SendToHost(Command command, int generation, int turn, int value, int[] cells, int[] extra)
         {
-            using var writer = new FastBufferWriter(CommandHeaderSize + sizeof(int) * cells.Length, Allocator.Temp);
+            using var writer = new FastBufferWriter(CommandHeaderSize + sizeof(int) * (cells.Length + extra.Length), Allocator.Temp);
             writer.WriteValueSafe((int)command);
             writer.WriteValueSafe(generation);
             writer.WriteValueSafe(turn);
             writer.WriteValueSafe(value);
             writer.WriteValueSafe(cells.Length);
+            writer.WriteValueSafe(extra.Length);
             foreach (int cell in cells)
+                writer.WriteValueSafe(cell);
+            foreach (int cell in extra)
                 writer.WriteValueSafe(cell);
             network.CustomMessagingManager.SendNamedMessage(CommandMessage, NetworkManager.ServerClientId, writer);
         }
 
         private void ReadCommand(ulong sender, FastBufferReader reader)
         {
-            if (!network.IsHost || leaving || sender != guestId || !Room.GuestPresent ||
+            if (!network.IsHost || leaving || sender != guestId || Room?.GuestPresent != true ||
                 !reader.TryBeginRead(CommandHeaderSize))
                 return;
             reader.ReadValueSafe(out int command);
@@ -457,15 +498,20 @@ namespace DiceNote
             reader.ReadValueSafe(out int turn);
             reader.ReadValueSafe(out int value);
             reader.ReadValueSafe(out int count);
-            if (count < 0 || count > RuleValues.MaxTargets || reader.Length - reader.Position != count * sizeof(int))
+            reader.ReadValueSafe(out int extraCount);
+            if (count < 0 || count > RuleValues.MaxTargets || extraCount < 0 || extraCount > AugmentRules.ExpansionCap ||
+                reader.Length - reader.Position != (count + extraCount) * sizeof(int))
                 return;
             var cells = new int[count];
+            var extra = new int[extraCount];
             for (int i = 0; i < count; i++)
                 reader.ReadValueSafe(out cells[i]);
-            HandleCommand(1, generation, turn, (Command)command, value, cells);
+            for (int i = 0; i < extraCount; i++)
+                reader.ReadValueSafe(out extra[i]);
+            HandleCommand(1, generation, turn, (Command)command, value, cells, extra);
         }
 
-        private void HandleCommand(int player, int generation, int turn, Command command, int value, int[] cells)
+        private void HandleCommand(int player, int generation, int turn, Command command, int value, int[] cells, int[] extra)
         {
             if (command == Command.Sync && player == 1)
             {
@@ -506,10 +552,17 @@ namespace DiceNote
                 Command.Reclaim => Move.Reclaim,
                 Command.Pass => Move.Pass,
                 Command.Surrender => Move.Surrender,
+                Command.DraftPick => Move.DraftPick,
+                Command.Activate => Move.Activate,
+                Command.CancelDice => Move.CancelDice,
+                Command.CancelAction => Move.CancelAction,
                 _ => null
             };
-            if (move.HasValue && rules.Request(player, turn, move.Value, value, cells, Now))
+            if (move.HasValue)
+            {
+                rules.Request(player, turn, move.Value, value, cells, extra, Now);
                 SendSnapshot();
+            }
         }
 
         private void ReturnToRoom()
@@ -522,6 +575,7 @@ namespace DiceNote
             rules = null;
             diceRoller = null;
             rollingRound = 0;
+            rollingSlot = -2;
             SendSnapshot();
         }
 
@@ -530,8 +584,19 @@ namespace DiceNote
             Revision++;
             if (!guestId.HasValue || !Room.GuestPresent)
                 return;
-            using var writer = new FastBufferWriter(4096, Allocator.Temp);
-            writer.WriteValueSafe(JsonUtility.ToJson(Room), true);
+            byte[] raw = Encoding.UTF8.GetBytes(JsonUtility.ToJson(Room));
+            using var packed = new MemoryStream();
+            using (var zip = new DeflateStream(packed, System.IO.Compression.CompressionLevel.Fastest, true))
+                zip.Write(raw, 0, raw.Length);
+            byte[] bytes = packed.ToArray();
+            if (bytes.Length > MaxSnapshotBytes - 128)
+            {
+                Leave("경기 상태가 전송 한도를 초과했습니다.");
+                return;
+            }
+            using var writer = new FastBufferWriter(bytes.Length + sizeof(int), Allocator.Temp);
+            writer.WriteValueSafe(bytes.Length);
+            writer.WriteBytesSafe(bytes);
             network.CustomMessagingManager.SendNamedMessage(SnapshotMessage, guestId.Value, writer,
                 NetworkDelivery.ReliableFragmentedSequenced);
         }
@@ -540,8 +605,33 @@ namespace DiceNote
         {
             if (network.IsHost || leaving || sender != NetworkManager.ServerClientId)
                 return;
-            reader.ReadValueSafe(out string json, true);
-            RoomState snapshot = JsonUtility.FromJson<RoomState>(json);
+            if (!reader.TryBeginRead(sizeof(int)))
+                return;
+            reader.ReadValueSafe(out int count);
+            if (count != reader.Length - reader.Position || count <= 0 || count > MaxSnapshotBytes)
+                return;
+            byte[] bytes = new byte[count];
+            reader.ReadBytesSafe(ref bytes, count);
+            RoomState snapshot;
+            try
+            {
+                using var packed = new MemoryStream(bytes, false);
+                using var zip = new DeflateStream(packed, CompressionMode.Decompress);
+                using var output = new MemoryStream();
+                byte[] chunk = new byte[4096];
+                int read;
+                while ((read = zip.Read(chunk, 0, chunk.Length)) > 0)
+                {
+                    if (output.Length + read > MaxSnapshotBytes * 8)
+                        return;
+                    output.Write(chunk, 0, read);
+                }
+                snapshot = JsonUtility.FromJson<RoomState>(Encoding.UTF8.GetString(output.ToArray()));
+            }
+            catch (Exception exception) when (exception is InvalidDataException || exception is ArgumentException)
+            {
+                return;
+            }
             if (snapshot == null)
                 return;
             // JsonUtility can deserialize a null inline class as an object with default fields.
